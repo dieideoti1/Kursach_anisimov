@@ -1,0 +1,150 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using EnergyShop.Data;
+using EnergyShop.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace EnergyShop.ViewModels;
+
+public class MainViewModel : INotifyPropertyChanged
+{
+    private readonly ShopDbContext _db;
+    private string _searchText = "";
+    private string _selectedCategory = "Все категории";
+    private string _statusMessage = "";
+
+    public ObservableCollection<Product> Products { get; } = [];
+    public ObservableCollection<CartLine> CartItems { get; } = [];
+    public ObservableCollection<string> Categories { get; } = ["Все категории", "Классический", "Фруктовый", "Без сахара"];
+    public int CartCount => _cart.Values.Sum();
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private readonly Dictionary<int, int> _cart = [];
+    public RelayCommand AddToCartCommand { get; }
+    public RelayCommand RemoveFromCartCommand { get; }
+    public RelayCommand CheckoutCommand { get; }
+
+    public string SearchText
+    {
+        get => _searchText;
+        set { if (_searchText == value) return; _searchText = value; OnPropertyChanged(); LoadProducts(); }
+    }
+
+    public string SelectedCategory
+    {
+        get => _selectedCategory;
+        set { if (_selectedCategory == value) return; _selectedCategory = value; OnPropertyChanged(); LoadProducts(); }
+    }
+
+    public string StatusMessage
+    {
+        get => _statusMessage;
+        private set { _statusMessage = value; OnPropertyChanged(); }
+    }
+
+    public MainViewModel(ShopDbContext db)
+    {
+        _db = db;
+        AddToCartCommand = new RelayCommand(AddToCart);
+        RemoveFromCartCommand = new RelayCommand(RemoveFromCart);
+        CheckoutCommand = new RelayCommand(_ => Checkout());
+        LoadProducts();
+    }
+
+    private void LoadProducts()
+    {
+        var search = SearchText.Trim();
+        var products = _db.Products.AsNoTracking().ToList()
+            .Where(p => (SelectedCategory == "Все категории" || p.Category == SelectedCategory)
+                && (search.Length == 0 || p.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+                    || p.Flavor.Contains(search, StringComparison.CurrentCultureIgnoreCase)))
+            .OrderBy(p => p.Name).ToList();
+        Products.Clear();
+        foreach (var product in products) Products.Add(product);
+        StatusMessage = $"Найдено товаров: {Products.Count}";
+    }
+
+    private void AddToCart(object? parameter)
+    {
+        if (parameter is not Product product) return;
+        var count = _cart.GetValueOrDefault(product.Id);
+        if (count >= product.StockQuantity) { StatusMessage = "Товар закончился на складе."; return; }
+        _cart[product.Id] = count + 1;
+        RefreshCart();
+        OnPropertyChanged(nameof(CartCount));
+        StatusMessage = $"{product.Name} добавлен в корзину.";
+    }
+
+    private void RemoveFromCart(object? parameter)
+    {
+        if (parameter is not CartLine line || !_cart.TryGetValue(line.ProductId, out var quantity)) return;
+        if (quantity <= 1) _cart.Remove(line.ProductId);
+        else _cart[line.ProductId] = quantity - 1;
+        RefreshCart();
+        OnPropertyChanged(nameof(CartCount));
+        StatusMessage = "Количество товара в корзине изменено.";
+    }
+
+    private void RefreshCart()
+    {
+        var products = _db.Products.AsNoTracking().ToDictionary(product => product.Id);
+        CartItems.Clear();
+        foreach (var (productId, quantity) in _cart)
+        {
+            if (products.TryGetValue(productId, out var product))
+                CartItems.Add(new CartLine(product.Id, product.Name, product.Price, quantity));
+        }
+        OnPropertyChanged(nameof(CartTotal));
+    }
+
+    public decimal CartTotal => CartItems.Sum(item => item.LineTotal);
+
+    private void Checkout()
+    {
+        if (_cart.Count == 0) { StatusMessage = "Корзина пуста."; return; }
+        var checkoutWindow = new CheckoutWindow { Owner = Application.Current.MainWindow };
+        if (checkoutWindow.ShowDialog() != true) return;
+
+        using var transaction = _db.Database.BeginTransaction();
+        var order = new ShopOrder
+        {
+            CreatedAt = DateTime.Now,
+            CustomerName = checkoutWindow.CustomerName,
+            Phone = checkoutWindow.Phone,
+            Email = checkoutWindow.Email
+        };
+        foreach (var (id, quantity) in _cart)
+        {
+            var product = _db.Products.Single(p => p.Id == id);
+            if (product.StockQuantity < quantity)
+            {
+                transaction.Rollback();
+                StatusMessage = $"Недостаточно товара «{product.Name}». Заказ не оформлен.";
+                _db.ChangeTracker.Clear();
+                LoadProducts();
+                return;
+            }
+            product.StockQuantity -= quantity;
+            order.Items.Add(new OrderItem { ProductId = id, ProductName = product.Name, Quantity = quantity, UnitPrice = product.Price });
+            order.Total += product.Price * quantity;
+        }
+        _db.Orders.Add(order);
+        _db.SaveChanges();
+        transaction.Commit();
+        _cart.Clear();
+        RefreshCart();
+        OnPropertyChanged(nameof(CartCount));
+        StatusMessage = $"Заказ №{order.Id} оформлен на сумму {order.Total:N0} ₽.";
+        LoadProducts();
+        MessageBox.Show(StatusMessage, "Заказ оформлен", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}
+
+public record CartLine(int ProductId, string Name, decimal Price, int Quantity)
+{
+    public decimal LineTotal => Price * Quantity;
+}
