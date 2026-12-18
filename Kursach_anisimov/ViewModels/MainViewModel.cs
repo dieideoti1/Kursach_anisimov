@@ -8,12 +8,16 @@ using Microsoft.EntityFrameworkCore;
 
 namespace EnergyShop.ViewModels;
 
+// Логика магазина
 public class MainViewModel : INotifyPropertyChanged
 {
     private readonly ShopDbContext _db;
+    private readonly ShopUser _user;
+    private readonly OrdersViewModel _ordersViewModel;
     private string _searchText = "";
     private string _selectedCategory = "Все категории";
     private string _statusMessage = "";
+    private bool _isCartVisible;
 
     public ObservableCollection<Product> Products { get; } = [];
     public ObservableCollection<CartLine> CartItems { get; } = [];
@@ -25,6 +29,30 @@ public class MainViewModel : INotifyPropertyChanged
     public RelayCommand AddToCartCommand { get; }
     public RelayCommand RemoveFromCartCommand { get; }
     public RelayCommand CheckoutCommand { get; }
+    public RelayCommand ToggleCartCommand { get; }
+    public RelayCommand ShowCatalogCommand { get; }
+    public RelayCommand ShowCartCommand { get; }
+    public RelayCommand ShowOrdersCommand { get; }
+
+    public OrdersViewModel Orders => _ordersViewModel;
+    public string UserName => _user.Name;
+    public bool IsOrdersVisible => _activeSection == "Orders";
+    private string _activeSection = "Catalog";
+
+    public bool IsCatalogVisible => _activeSection == "Catalog";
+    public bool IsCartVisible
+    {
+        get => _isCartVisible;
+        private set
+        {
+            if (_isCartVisible == value) return;
+            _isCartVisible = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsCatalogVisible));
+            OnPropertyChanged(nameof(CartButtonLabel));
+        }
+    }
+    public string CartButtonLabel => IsCartVisible ? "В каталог" : "Корзина";
 
     public string SearchText
     {
@@ -44,12 +72,18 @@ public class MainViewModel : INotifyPropertyChanged
         private set { _statusMessage = value; OnPropertyChanged(); }
     }
 
-    public MainViewModel(ShopDbContext db)
+    public MainViewModel(ShopDbContext db, ShopUser user)
     {
         _db = db;
+        _user = user;
+        _ordersViewModel = new OrdersViewModel(db, user.Id);
         AddToCartCommand = new RelayCommand(AddToCart);
         RemoveFromCartCommand = new RelayCommand(RemoveFromCart);
         CheckoutCommand = new RelayCommand(_ => Checkout());
+        ShowCatalogCommand = new RelayCommand(_ => ShowSection("Catalog"));
+        ShowCartCommand = new RelayCommand(_ => ShowSection("Cart"));
+        ShowOrdersCommand = new RelayCommand(_ => ShowSection("Orders"));
+        ToggleCartCommand = ShowCartCommand;
         LoadProducts();
     }
 
@@ -104,12 +138,13 @@ public class MainViewModel : INotifyPropertyChanged
     private void Checkout()
     {
         if (_cart.Count == 0) { StatusMessage = "Корзина пуста."; return; }
-        var checkoutWindow = new CheckoutWindow { Owner = Application.Current.MainWindow };
+        var checkoutWindow = new CheckoutWindow(_user) { Owner = Application.Current.MainWindow };
         if (checkoutWindow.ShowDialog() != true) return;
 
         using var transaction = _db.Database.BeginTransaction();
         var order = new ShopOrder
         {
+            UserId = _user.Id,
             CreatedAt = DateTime.Now,
             CustomerName = checkoutWindow.CustomerName,
             Phone = checkoutWindow.Phone,
@@ -130,15 +165,28 @@ public class MainViewModel : INotifyPropertyChanged
             order.Items.Add(new OrderItem { ProductId = id, ProductName = product.Name, Quantity = quantity, UnitPrice = product.Price });
             order.Total += product.Price * quantity;
         }
+        new UserService(_db).SavePhone(_user.Id, checkoutWindow.Phone);
         _db.Orders.Add(order);
         _db.SaveChanges();
         transaction.Commit();
+        _user.Phone = checkoutWindow.Phone;
         _cart.Clear();
         RefreshCart();
         OnPropertyChanged(nameof(CartCount));
         StatusMessage = $"Заказ №{order.Id} оформлен на сумму {order.Total:N0} ₽.";
+        ShowSection("Catalog");
         LoadProducts();
         MessageBox.Show(StatusMessage, "Заказ оформлен", MessageBoxButton.OK, MessageBoxImage.Information);
+        _ordersViewModel.LoadOrders();
+    }
+
+    private void ShowSection(string section)
+    {
+        _activeSection = section;
+        IsCartVisible = section == "Cart";
+        OnPropertyChanged(nameof(IsOrdersVisible));
+        OnPropertyChanged(nameof(IsCatalogVisible));
+        if (section == "Orders") _ordersViewModel.LoadOrders();
     }
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));

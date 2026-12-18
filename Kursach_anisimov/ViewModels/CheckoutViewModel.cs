@@ -5,11 +5,19 @@ using System.Text.RegularExpressions;
 
 namespace EnergyShop.ViewModels;
 
+// Проверка контактов
 public class CheckoutViewModel : INotifyPropertyChanged, IDataErrorInfo
 {
-    private string _customerName = "";
-    private string _phone = "";
-    private string _email = "";
+    private string _customerName;
+    private string _phone;
+    private string _email;
+
+    public CheckoutViewModel(string name, string phone, string email)
+    {
+        _customerName = name;
+        _phone = phone;
+        _email = email;
+    }
 
     public string CustomerName { get => _customerName; set { _customerName = value; OnPropertyChanged(); OnPropertyChanged(nameof(IsValid)); } }
     public string Phone { get => _phone; set { _phone = value; OnPropertyChanged(); OnPropertyChanged(nameof(IsValid)); } }

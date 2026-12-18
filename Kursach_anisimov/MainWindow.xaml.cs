@@ -11,9 +11,7 @@ using System.Windows.Shapes;
 
 namespace EnergyShop;
 
-/// <summary>
-/// Interaction logic for MainWindow.xaml
-/// </summary>
+// Главное окно
 public partial class MainWindow : Window
 {
     public MainWindow()

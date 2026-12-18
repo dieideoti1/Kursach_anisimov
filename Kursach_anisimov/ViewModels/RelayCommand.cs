@@ -2,6 +2,7 @@ using System.Windows.Input;
 
 namespace EnergyShop.ViewModels;
 
+// Команда интерфейса
 public class RelayCommand(Action<object?> execute, Predicate<object?>? canExecute = null) : ICommand
 {
     public event EventHandler? CanExecuteChanged;

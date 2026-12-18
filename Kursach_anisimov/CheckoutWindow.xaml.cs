@@ -1,15 +1,18 @@
 using System.Windows;
+using EnergyShop.Models;
 using EnergyShop.ViewModels;
 
 namespace EnergyShop;
 
+// Проверка формы
 public partial class CheckoutWindow : Window
 {
-    private readonly CheckoutViewModel _viewModel = new();
+    private readonly CheckoutViewModel _viewModel;
 
-    public CheckoutWindow()
+    public CheckoutWindow(ShopUser user)
     {
         InitializeComponent();
+        _viewModel = new CheckoutViewModel(user.Name, user.Phone, user.Email);
         DataContext = _viewModel;
     }
 

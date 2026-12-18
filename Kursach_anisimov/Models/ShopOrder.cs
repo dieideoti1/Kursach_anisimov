@@ -1,8 +1,10 @@
 namespace EnergyShop.Models;
 
+// Заказ покупателя
 public class ShopOrder
 {
     public int Id { get; set; }
+    public int? UserId { get; set; }
     public DateTime CreatedAt { get; set; }
     public string CustomerName { get; set; } = "";
     public string Phone { get; set; } = "";
@@ -11,6 +13,7 @@ public class ShopOrder
     public List<OrderItem> Items { get; set; } = [];
 }
 
+// Позиция заказа
 public class OrderItem
 {
     public int Id { get; set; }

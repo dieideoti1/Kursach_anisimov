@@ -2,6 +2,7 @@ using EnergyShop.Models;
 
 namespace EnergyShop.Data;
 
+// Тестовый каталог
 public static class DbInitializer
 {
     public static void Seed(ShopDbContext db)
