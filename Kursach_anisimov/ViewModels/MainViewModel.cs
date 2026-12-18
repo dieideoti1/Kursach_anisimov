@@ -142,33 +142,48 @@ public class MainViewModel : INotifyPropertyChanged
         if (checkoutWindow.ShowDialog() != true) return;
 
         using var transaction = _db.Database.BeginTransaction();
-        var order = new ShopOrder
+        ShopOrder order;
+        try
         {
-            UserId = _user.Id,
-            CreatedAt = DateTime.Now,
-            CustomerName = checkoutWindow.CustomerName,
-            Phone = checkoutWindow.Phone,
-            Email = checkoutWindow.Email
-        };
-        foreach (var (id, quantity) in _cart)
-        {
-            var product = _db.Products.Single(p => p.Id == id);
-            if (product.StockQuantity < quantity)
+            order = new ShopOrder
             {
-                transaction.Rollback();
-                StatusMessage = $"Недостаточно товара «{product.Name}». Заказ не оформлен.";
-                _db.ChangeTracker.Clear();
-                LoadProducts();
-                return;
+                UserId = _user.Id,
+                CreatedAt = DateTime.Now,
+                CustomerName = checkoutWindow.CustomerName,
+                Phone = checkoutWindow.Phone,
+                Email = checkoutWindow.Email
+            };
+            foreach (var (id, quantity) in _cart)
+            {
+                var product = _db.Products.Single(p => p.Id == id);
+                if (product.StockQuantity < quantity)
+                {
+                    transaction.Rollback();
+                    _db.ChangeTracker.Clear();
+                    StatusMessage = $"Недостаточно товара «{product.Name}». Заказ не оформлен.";
+                    LoadProducts();
+                    return;
+                }
+                product.StockQuantity -= quantity;
+                order.Items.Add(new OrderItem { ProductId = id, ProductName = product.Name, Quantity = quantity, UnitPrice = product.Price });
+                order.Total += product.Price * quantity;
             }
-            product.StockQuantity -= quantity;
-            order.Items.Add(new OrderItem { ProductId = id, ProductName = product.Name, Quantity = quantity, UnitPrice = product.Price });
-            order.Total += product.Price * quantity;
+
+            new UserService(_db).SavePhone(_user.Id, checkoutWindow.Phone);
+            _db.Orders.Add(order);
+            _db.SaveChanges();
+            transaction.Commit();
         }
-        new UserService(_db).SavePhone(_user.Id, checkoutWindow.Phone);
-        _db.Orders.Add(order);
-        _db.SaveChanges();
-        transaction.Commit();
+        catch (DbUpdateException)
+        {
+            transaction.Rollback();
+            _db.ChangeTracker.Clear();
+            LoadProducts();
+            StatusMessage = "Не удалось сохранить заказ. Данные не изменены.";
+            MessageBox.Show(StatusMessage, "Ошибка оформления", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
         _user.Phone = checkoutWindow.Phone;
         _cart.Clear();
         RefreshCart();

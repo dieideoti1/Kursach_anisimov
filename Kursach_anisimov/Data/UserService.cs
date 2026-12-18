@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using EnergyShop.Models;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace EnergyShop.Data;
@@ -10,9 +11,6 @@ public class UserService(ShopDbContext db)
     public string? Register(string name, string email, string password)
     {
         var normalizedEmail = email.Trim().ToLowerInvariant();
-        if (db.Users.Any(user => user.Email == normalizedEmail))
-            return "Пользователь с такой почтой уже зарегистрирован.";
-
         var salt = RandomNumberGenerator.GetBytes(16);
         var user = new ShopUser
         {
@@ -21,9 +19,17 @@ public class UserService(ShopDbContext db)
             PasswordSalt = Convert.ToBase64String(salt),
             PasswordHash = HashPassword(password, salt)
         };
-        db.Users.Add(user);
-        db.SaveChanges();
-        return null;
+        try
+        {
+            db.Users.Add(user);
+            db.SaveChanges();
+            return null;
+        }
+        catch (DbUpdateException exception) when (IsEmailConflict(exception))
+        {
+            db.Entry(user).State = EntityState.Detached;
+            return "Пользователь с такой почтой уже зарегистрирован.";
+        }
     }
 
     public void SavePhone(int userId, string phone)
@@ -39,10 +45,17 @@ public class UserService(ShopDbContext db)
         var user = db.Users.SingleOrDefault(item => item.Email == normalizedEmail);
         if (user is null) return null;
 
-        var salt = Convert.FromBase64String(user.PasswordSalt);
-        var enteredHash = Convert.FromBase64String(HashPassword(password, salt));
-        var savedHash = Convert.FromBase64String(user.PasswordHash);
-        return CryptographicOperations.FixedTimeEquals(enteredHash, savedHash) ? user : null;
+        try
+        {
+            var salt = Convert.FromBase64String(user.PasswordSalt);
+            var enteredHash = Convert.FromBase64String(HashPassword(password, salt));
+            var savedHash = Convert.FromBase64String(user.PasswordHash);
+            return CryptographicOperations.FixedTimeEquals(enteredHash, savedHash) ? user : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
     }
 
     private static string HashPassword(string password, byte[] salt)
@@ -50,4 +63,7 @@ public class UserService(ShopDbContext db)
         var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, 100_000, HashAlgorithmName.SHA256, 32);
         return Convert.ToBase64String(hash);
     }
+
+    private static bool IsEmailConflict(DbUpdateException exception) =>
+        exception.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 };
 }

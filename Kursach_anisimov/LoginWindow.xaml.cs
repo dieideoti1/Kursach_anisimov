@@ -34,7 +34,11 @@ public partial class LoginWindow : Window
         var email = EmailBox.Text.Trim();
         var password = PasswordBox.Password;
         if (!IsEmailValid(email)) { StatusText.Text = "Введите корректную почту."; return; }
-        if (password.Length < 8) { StatusText.Text = "Пароль: минимум 8 символов."; return; }
+        if (password.Length < 8 || password.Length > 1024)
+        {
+            StatusText.Text = "Пароль должен содержать от 8 до 1024 символов.";
+            return;
+        }
 
         if (_isRegistering)
         {
@@ -42,8 +46,15 @@ public partial class LoginWindow : Window
             if (name.Length == 0) { StatusText.Text = "Введите имя."; return; }
             var error = _users.Register(name, email, password);
             if (error is not null) { StatusText.Text = error; return; }
-
-            _isRegistering = false;
+            CurrentUser = _users.Login(email, password);
+            if (CurrentUser is null)
+            {
+                StatusText.Text = "Аккаунт создан. Войдите с указанными данными.";
+                Switch_Click(sender, e);
+                return;
+            }
+            DialogResult = true;
+            return;
         }
 
         CurrentUser = _users.Login(email, password);
